@@ -1,44 +1,178 @@
 ---
+title: "Grad School Admissions"
+author: "Michael Warnick"
+date: "2026-12-01"
 output: 
-html_document:
-  number_sections=TRUE
-pagetitle: Assignment_9
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float: true
 ---
 
-
-```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE)
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+library(tidyverse)
+library(modelr)
+library(easystats)
 ```
 
-# **Assignment 9**
+## The Data
 
-In this assignment, you will use R (within R-Studio) to:
-  
-+ Load and clean a real data set
-+ Conduct exploratory analyses, including informative figures
-+ Build and test appropriate models
-+ Draw conclusions about your data
-+ Combine all of the above into a well-documented R-Markdown report and export (knit) it into an HTML file
+For this assignment I am looking at what predicts getting into grad school. The data has whether a student got in (admit: 1 = yes, 0 = no), their GRE score, GPA, and the reank of their undergrad school (1 = top tier, 4 = lowest). 
 
-**All file paths should be relative, starting from *your* Assignment_9 directory!!**
+```{r data}
+grad = read_csv("Data/GradSchool_Admissions.csv")
+glimpse(grad)
 
-**This means that you need to create a new R-Project named "Assignment_9.Rproj" in your Assignment_9 directory, and work from scripts within that.**
+## rank is a category not a number, I need to make it a factor
+## also make a yes/no version of admit for plotting 
+grad = grad %>%
+  mutate(rank = factor(rank),
+         admitted = ifelse(admit == 1, "Yes", "No"))
+summary(grad)
+```
+
+There are 400 students, and only about 32% of them got in. 
+## Exploring the Data
+
+### Admission rate by school rank
+
+```{r rank-plot}
+grad %>%
+  group_by(rank) %>%
+  summarise(admit_rate = mean(admit)) %>%
+  ggplot(aes(x = rank, y = admit_rate, fill = rank)) +
+  geom_col() +
+  labs(x = "Undergrad School Rank (1 = top tier)",
+       y = "Proportion Admitted") +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+Students from rank 1 schools got in about 54% of the time, but rank 4 students only got in about 18% of the time. So school rank seems like a big deal. 
+
+### GPA and GRE
+
+```{r gpa-gre-plot}
+grad %>%
+  ggplot(aes(x = admitted, y = gpa, fill = admitted)) +
+  geom_boxplot() +
+  labs(x = "Admitted?", y = "GPA") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+grad %>%
+  ggplot(aes(x = admitted, y = gre, fill = admitted)) +
+  geom_boxplot() +
+  labs(x = "Admitted?", y = "GRE Score") +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+Students who got in had a little higher GPA and GRE scores on average, but there is a lot of overlap. 
+
+### Chance of getting in by GPA 
+
+```{r logistic-plot}
+grad %>%
+  ggplot(aes(x = gpa, y = admit, color = rank)) +
+  geom_jitter(height = 0.05, alpha = 0.5) +
+  geom_smooth(method = "glm", method.args = list(family = "binomial"), se = F) +
+  labs(x = "GPA", y = "Probability of Admission", color = "School Rank") +
+  theme_minimal()
+```
+Higher GPA = better chance at every school rank, and the rank 1 line is always on top. 
+
+## Models 
+Since admit is just 0 or 1 (binary), I used logistic regression with 'family = "binomial"'.
+
+```{r models}
+mod1 = glm(admit ~ gre, data = grad, family = "binomial")
+mod2 = glm(admit ~ gpa, data = grad, family = "binomial")
+mod3 = glm(admit ~ rank, data = grad, family = "binomial")
+mod4 = glm(admit ~ gre + gpa + rank, data = grad, family = "binomial")
+mod5 = glm(admit ~ gre * gpa * rank, data = grad, family = "binomial")
+```
+I also let stepwise AIC try to trim down the full interaction model (mod5) to see what it picks->
+
+```{r step}
+step = MASS::stepAIC(mod5, trace = 0)
+step$formula
+mod6 = glm(step$formula, data = grad, family = "binomial")
+```
+Now comparing all of them-> 
+
+```{r compare}
+comps = compare_performance(mod1, mod2, mod3, mod4, mod5, mod6, rank = TRUE)
+comps
+comps %>% plot()
+```
+
+StepAIC picked GRE + GPA + rank plus a GRE:GPA interaction which was (mod6). Its AIC (469.8) is basically the same as mod4 (470.5), so I went with mod4 becuase it's similar and easier to explain. Mod5 with all the interactions was a lot worse, so I think it was overfitting. 
+
+```{r best-model}
+summary(mod4)
+```
+All three predictors are significant (p < 0.05). GPA and GRE help your chances, and coming from a lower ranked school hurts them a lot. 
+
+### Testing the models on new data
+To check that mod4 wasn't just fitting this exact data, I split it into 80% training and 20% testing. 
+
+```{r cross-validation}
+set.seed(123)
+train_rows = sample(1:nrow(grad), 0.8 * nrow(grad))
+train_data = grad[train_rows, ]
+test_data = grad[-train_rows, ]
+
+mod4_train = glm(admit ~ gre + gpa + rank, data = train_data, family = "binomial")
+mod5_train = glm(admit ~ gre * gpa * rank, data = train_data, family = "binomial")
+
+test_data = test_data %>%
+  mutate(pred4 = predict(mod4_train, test_data, type = "response"),
+         pred5 = predict(mod5_train, test_data, type = "response"))
+
+## accuracy on the test data
+mean((test_data$pred4 > 0.5) == test_data$admit)
+mean((test_data$pred5 > 0.5) == test_data$admit)
+```
+Both models got about 69% right on the test data. Since the complicated model didn't do any better, I am sticking with the simpler mod4. 
+
+## Predictions 
+```{r predictions}
+## made up students to see what the model predicts
+newdf = expand.grid(gre = c(500, 700),
+                    gpa = c(3.0, 3.8),
+                    rank = factor(1:4))
+
+newdf = newdf %>%
+  mutate(pred = predict(mod4, newdata = newdf, type = "response"))
+knitr::kable(newdf, digits = 2)
+```
+A student with a 700 GRE and 3.8 GPA from a rank 1 school has about a 66% chance of getting in, but the same student from a rank 4 school only has about 29%. 
+
+```{r pred-plot}
+newdf %>%
+  ggplot(aes(x = rank, y = pred, fill = factor(gpa))) +
+  geom_col(position = "dodge") +
+  facet_wrap(~ gre, labeller = label_both) +
+  labs(x = "School Rank", y = "Predicted Chance of Admission", fill = "GPA") +
+  theme_minimal()
+```
+
+### How accurate is the model?
+```{r accuracy}
+grad = grad %>%
+  mutate(pred = predict(mod4, grad, type = "response"),
+         pred_admit = ifelse(pred > 0.5, 1, 0))
+
+table(actual = grad$admit, predicted = grad$pred_admit)
+mean(grad$admit == grad$pred_admit)
+```
+The model guessed right about 71% of the time. That is not super impressive, since just guessing "no" for everyone would be right 68% of the time. It is especially bad at picking out who actually got in. 
+
+## Conclusions
+The best model was mod4, which uses GRE, GPA, and school rank together. 
+School rank had the biggest effect. Students from top tier schools had a way better chance of getting in. 
+Higher GPA and GRE both helped, but they only explain part of it. 
+The model is only about 71% accurate, so there is a lot it doesn't capture, like letters of rec, research experience, or personal statements. 
 
 
-## **For credit...**
-
-1.  Push a completed version of your Rproj and R-markdown file (details at end of this assignment) to GitHub
-2.  Your score will also depend on your analyses and presentation of your final report
-
-____________
-
-# Your tasks:
-
-+ Use the data set "/Data/GradSchool_Admissions.csv"
-+ You will explore and model the predictors of graduate school admission
-  - the "admit" column is coded as 1=success and 0=failure (that's binary, so model appropriately)
-  - the other columns are the GRE score, the GPA, and the rank of the undergraduate institution, where I is "top-tier."
-+ Document your data explorations, figures, and conclusions in a reproducible R-markdown report
-+ That means I want to see, in your html report, your process of model evaluation and selection. Here's an [example](https://gzahn.github.io/data-course/Repository/Assignments/Assignment_9/example.html){target="_blank"}
-+ Upload your **self-contained** R project, including knitted HTML report, to GitHub in *your* Assignment_9 directory
 
