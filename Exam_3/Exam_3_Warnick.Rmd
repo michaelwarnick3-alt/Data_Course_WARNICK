@@ -1,0 +1,104 @@
+---
+title: "Exam 3"
+author: "Michael Warnick"
+date: "2026-12-01"
+output: 
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float: true
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+library(tidyverse)
+library(broom)
+```
+
+## Task 1: Faculty Salaries
+
+```{r salary-clean}
+sal = read_csv("FacultySalaries_1995.csv")
+glimpse(sal)
+
+## salaries for each rank are in separate columns, so it's too wide
+## keep the salary columns and stack them into Rank and Salary
+sal_tidy = sal %>%
+  select(UnivName, State, Tier,
+         AvgFullProfSalary, AvgAssocProfSalary, AvgAssistProfSalary) %>%
+  pivot_longer(cols = starts_with("Avg"),
+               names_to = "Rank",
+               values_to = "Salary") %>%
+  ## clean up the names so it just says Full, Assoc, Assist
+  mutate(Rank = Rank %>% str_remove("Avg") %>% str_remove("ProfSalary")) %>%
+  ## there is one school with Tier "VIIB" which isn't real, so remove it
+  filter(Tier != "VIIB")
+
+sal_tidy
+```
+
+```{r salary-plot, fig.width = 5, fig.height = 5}
+sal_tidy %>%
+  ggplot(aes(x = Rank, y = Salary, fill = Rank)) +
+  geom_boxplot() +
+  facet_wrap(~ Tier) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 60, hjust = 1))
+```
+Full professors make the most, and Tier I schools pay more than IIA and IIB at every rank. 
+
+## Task 2, ANOVA
+
+```{r anova}
+## no interactions, so use + between predictors
+sal_mod = aov(Salary ~ State + Tier + Rank, data = sal_tidy)
+summary(sal_mod)
+```
+
+State, Tier, and Rank all significantly affect salary (p < 0.05). Rank has the biggest F value, so it explains the most. 
+
+## Task 3, load and tidy the juniper data 
+```{r juniper-clean}
+jun = read_csv("Juniper_Oils.csv")
+glimpse(jun)
+
+## list of chemical columns given 
+chemicals = c("alpha-pinene","para-cymene","alpha-terpineol","cedr-9-ene","alpha-cedrene",
+              "beta-cedrene","cis-thujopsene","alpha-himachalene","beta-chamigrene",
+              "cuparene","compound 1","alpha-chamigrene","widdrol","cedrol",
+              "beta-acorenol","alpha-acorenol","gamma-eudesmol","beta-eudesmol",
+              "alpha-eudesmol","cedr-8-en-13-ol","cedr-8-en-15-ol","compound 2",
+              "thujopsenal")
+
+## each chemical is its own column, so pivot them into ChemicalID and Concentration
+jun_tidy = jun %>%
+  pivot_longer(cols = all_of(chemicals),
+               names_to = "ChemicalID",
+               values_to = "Concentration") %>%
+  select(ChemicalID, Concentration, YearsSinceBurn)
+
+jun_tidy
+```
+
+## Task 4, chemical graph 
+```{r juniper-plot, fig.width = 10, fig.height = 7}
+jun_tidy %>%
+  ggplot(aes(x = YearsSinceBurn, y = Concentration)) +
+  geom_smooth() +
+  facet_wrap(~ ChemicalID, scales = "free_y") +
+  theme_minimal()
+```
+
+## Task 5, GLM and significant chemicals 
+```{r glm}
+jun_mod = glm(Concentration ~ ChemicalID * YearsSinceBurn, data = jun_tidy)
+
+## tidy the model output and keep only the significant terms
+jun_mod %>%
+  tidy() %>%
+  filter(p.value < 0.05) %>%
+  mutate(term = str_remove_all(term, "ChemicalID"))
+```
+Alpha-cedrene, cedr-8-en-13-ol, cedrol, cis-thujopsene, and widdrol all have significantly different concentrations. Cis-thujopsene is the only chemical that significantly changes with years since burn, and it goes up a little each year (around = 0.33).
+
+
