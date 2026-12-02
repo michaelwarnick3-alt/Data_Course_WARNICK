@@ -31,7 +31,7 @@ sal_tidy = sal %>%
                values_to = "Salary") %>%
   ## clean up the names so it just says Full, Assoc, Assist
   mutate(Rank = Rank %>% str_remove("Avg") %>% str_remove("ProfSalary")) %>%
-  ## there is one school with Tier "VIIB" which isn't real, so remove it
+  ## there is one school with Tier "VIIB" which isn't real, so I will remove it
   filter(Tier != "VIIB")
 
 sal_tidy
